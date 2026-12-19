@@ -5,7 +5,7 @@
  * ==============================================================================
  */
 
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwE2PH0pX90TAq5SDEG-e2qJtjPHeekQIUz9oBkh3DkuP0-A4sHv-XgmpFaDaXY5vUV/exec";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxJGU8YPqreBWTFWKFr4l0p_BGrodkH_DIWX4Wooc3CIsjVbm7GNhV-g5bcwgPVEhas/exec";
 const PLAYER_CACHE_VERSION = 'v4.2_10col';
 
 const KNOWN_SECTIONS = new Map([
@@ -497,14 +497,34 @@ function loadQRTable() {
     });
 }
 
+function triggerDirectDownload(dataUrl, filename) {
+    const link = document.createElement('a');
+    link.href = dataUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+}
+
 function previewAndDownloadQR(player) {
     const p = getPlayerFields(player);
-    showToast(`Membuat QR untuk ${p.Nama}...`, "success");
-    generateQRCodeWithLogo(p, dataUrl => {
-        if (!dataUrl) return showToast("Gagal membuat QR.", "error");
+    if (!p.Id && !p.Nama) {
+        return showToast("Data player untuk QR tidak valid.", "error");
+    }
+    showToast(`Membuat QR untuk ${p.Nama || p.Id}...`, "success");
+
+    generateQRCodeWithLogo(p, function (dataUrl) {
+        if (!dataUrl) {
+            return showToast("Gagal membuat gambar QR. Cek library QRCode.", "error");
+        }
+        const filename = `QR_${(p.Id || 'member').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
         const win = window.open("", "_blank");
-        if (!win) return showToast("Izinkan pop-up browser untuk preview.", "error");
-        win.document.write(`<html><head><title>Cetak - ${escapeHtml(p.Nama)}</title><script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script></head><body class="bg-slate-900 flex items-center justify-center min-h-screen p-4"><div class="bg-slate-100 p-8 rounded-3xl shadow-xl text-center max-w-sm w-full space-y-4"><h2 class="text-xs font-bold text-amber-600 uppercase">Marching Band UMM</h2><h1 class="text-2xl font-black text-[#800000]">${escapeHtml(p.Nama)}</h1><p class="text-xs font-mono font-bold text-amber-600">ID: ${escapeHtml(p.Id)}</p><div class="flex justify-center p-2 bg-white rounded-2xl border"><img src="${dataUrl}" class="w-48 h-48 object-contain"></div><a href="${dataUrl}" download="QR_${escapeHtml(p.Id)}.png" class="block w-full bg-[#800000] text-white py-3 rounded-xl font-bold">💾 Download Gambar</a></div></body></html>`);
+        if (!win) {
+            triggerDirectDownload(dataUrl, filename);
+            showToast("Pop-up diblokir, QR diunduh langsung.", "info");
+            return;
+        }
+        win.document.write(`<html><head><title>Cetak - ${escapeHtml(p.Nama)}</title><script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script></head><body class="bg-slate-900 flex items-center justify-center min-h-screen p-4"><div class="bg-slate-100 p-8 rounded-3xl shadow-xl text-center max-w-sm w-full space-y-4"><h2 class="text-xs font-bold text-amber-600 uppercase">Marching Band UMM</h2><h1 class="text-2xl font-black text-[#800000]">${escapeHtml(p.Nama)}</h1><p class="text-xs font-mono font-bold text-amber-600">ID: ${escapeHtml(p.Id)}</p><div class="flex justify-center p-2 bg-white rounded-2xl border"><img src="${dataUrl}" class="w-48 h-48 object-contain"></div><a href="${dataUrl}" download="${escapeHtml(filename)}" class="block w-full bg-[#800000] text-white py-3 rounded-xl font-bold">💾 Download Gambar</a></div></body></html>`);
         win.document.close();
     });
 }
