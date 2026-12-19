@@ -1,11 +1,19 @@
 /**
  * ==============================================================================
  * MARCH FOR VICTORY - CORE DASHBOARD APPLICATION LOGIC
- * File : js/app.js (v4 - Alarm & Quick Action Support)
+ * File : js/app.js (v4.1 - 10-Column Schema + Legacy Shift Recovery)
  * ==============================================================================
  */
 
 const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwE2PH0pX90TAq5SDEG-e2qJtjPHeekQIUz9oBkh3DkuP0-A4sHv-XgmpFaDaXY5vUV/exec";
+
+const KNOWN_SECTIONS = new Map([
+    ['field commander', 'Field Commander'],
+    ['brass', 'Brass'],
+    ['battery', 'Battery'],
+    ['pit percussion', 'Pit Percussion'],
+    ['color guard', 'Color Guard']
+]);
 
 function getAppScriptUrl() {
     const savedUrl = localStorage.getItem('mb_setting_script');
@@ -44,27 +52,71 @@ function pickField(obj, keys) {
 }
 
 function normalizeSectionName(section) {
-    const raw = String(section || '').trim().toLowerCase();
-    if (raw === 'field commander') return 'Field Commander';
-    if (raw === 'brass') return 'Brass';
-    if (raw === 'battery') return 'Battery';
-    if (raw === 'pit percussion') return 'Pit Percussion';
-    if (raw === 'color guard') return 'Color Guard';
-    return String(section || '').trim();
+    const raw = String(section || '').trim();
+    if (!raw) return '';
+    return KNOWN_SECTIONS.get(raw.toLowerCase()) || raw;
+}
+
+function isKnownSection(value) {
+    return KNOWN_SECTIONS.has(String(value || '').trim().toLowerCase());
+}
+
+function looksLikeEmail(value) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+}
+
+function looksLikeNimOrPhone(value) {
+    return /^[0-9+\-\s]{6,}$/.test(String(value || '').trim());
 }
 
 function getPlayerFields(p) {
+    let id = pickField(p, ['Id', 'ID', 'id']);
+    let nama = pickField(p, ['Nama', 'NAMA', 'nama']);
+    let namaPanggilan = pickField(p, ['NamaPanggilan', 'NAMA PANGGILAN', 'nama_panggilan']);
+    let section = pickField(p, ['Section', 'SECTION', 'section']);
+    let nim = pickField(p, ['NIM', 'Nim', 'nim']);
+    let email = pickField(p, ['Email', 'EMAIL', 'email']);
+    let kampus = pickField(p, ['Kampus', 'KAMPUS', 'kampus']);
+    let fakultas = pickField(p, ['Fakultas', 'FAKULTAS', 'fakultas']);
+    let programStudi = pickField(p, ['ProgramStudi', 'PROGRAM STUDI', 'program_studi']);
+    let noHandphone = pickField(p, ['NoHandphone', 'NO. HANDPHONE', 'NO HP', 'no_handphone']);
+
+    // Pulihkan baris berformat 5 kolom lama yang terbaca sebagai 10 kolom (seperti pada screenshot)
+    const isLegacyShifted =
+        !namaPanggilan &&
+        !isKnownSection(section) &&
+        isKnownSection(nim) &&
+        !looksLikeEmail(email) &&
+        !kampus &&
+        !fakultas &&
+        !programStudi &&
+        !noHandphone;
+
+    if (isLegacyShifted) {
+        namaPanggilan = section;
+        section = nim;
+        nim = email;
+        email = '';
+    }
+
+    // Jika NIM justru berisi email dan Email kosong
+    if (!looksLikeEmail(email) && looksLikeEmail(nim)) {
+        const tmp = email;
+        email = nim;
+        nim = tmp;
+    }
+
     return {
-        Id: pickField(p, ['Id', 'ID', 'id']),
-        Nama: pickField(p, ['Nama', 'NAMA', 'nama']),
-        NamaPanggilan: pickField(p, ['NamaPanggilan', 'NAMA PANGGILAN', 'nama_panggilan']),
-        Section: normalizeSectionName(pickField(p, ['Section', 'SECTION', 'section'])),
-        NIM: pickField(p, ['NIM', 'Nim', 'nim']),
-        Email: pickField(p, ['Email', 'EMAIL', 'email']),
-        Kampus: pickField(p, ['Kampus', 'KAMPUS', 'kampus']),
-        Fakultas: pickField(p, ['Fakultas', 'FAKULTAS', 'fakultas']),
-        ProgramStudi: pickField(p, ['ProgramStudi', 'PROGRAM STUDI', 'program_studi']),
-        NoHandphone: pickField(p, ['NoHandphone', 'NO. HANDPHONE', 'NO HP', 'no_handphone'])
+        Id: id,
+        Nama: nama,
+        NamaPanggilan: namaPanggilan,
+        Section: normalizeSectionName(section),
+        NIM: looksLikeNimOrPhone(nim) ? nim : nim,
+        Email: email,
+        Kampus: kampus,
+        Fakultas: fakultas,
+        ProgramStudi: programStudi,
+        NoHandphone: noHandphone
     };
 }
 
