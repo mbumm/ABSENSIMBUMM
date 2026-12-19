@@ -5,7 +5,7 @@
  * ==============================================================================
  */
 
-const CACHE_NAME = 'mbumm-cache-v5'; // Naikkan versi jika melakukan update asset
+const CACHE_NAME = 'mbumm-cache-v4.2';
 const urlsToCache = [
   '/',
   '/index.html',
@@ -19,36 +19,38 @@ const urlsToCache = [
   '/manifest.json'
 ];
 
-// Instalasikan Service Worker & simpan file statis ke Cache Storage
 self.addEventListener('install', event => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then(cache => cache.addAll(urlsToCache))
+    caches.open(CACHE_NAME).then(cache => cache.addAll(urlsToCache))
   );
 });
 
-// Bersihkan Cache lama jika versi CACHE_NAME dinaikkan
 self.addEventListener('activate', event => {
   event.waitUntil(
-    caches.keys().then(cacheNames => {
-      return Promise.all(
-        cacheNames.map(cacheName => {
-          if (cacheName !== CACHE_NAME) {
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
+    caches.keys().then(cacheNames => Promise.all(
+      cacheNames.map(name => (name !== CACHE_NAME ? caches.delete(name) : null))
+    )).then(() => self.clients.claim())
   );
 });
 
-// Intersepsi request jaringan: Utamakan Cache, baru fetch ke Jaringan
 self.addEventListener('fetch', event => {
-  event.respondWith(
-    caches.match(event.request)
-      .then(response => {
-        return response || fetch(event.request);
-      })
-  );
+  if (event.request.method !== 'GET') return;
+  const req = event.request;
+  const isCodeOrDoc = req.mode === 'navigate' || /\.(html|js)$/i.test(new URL(req.url).pathname);
+
+  if (isCodeOrDoc) {
+    event.respondWith(
+      fetch(req)
+        .then(res => {
+          const clone = res.clone();
+          caches.open(CACHE_NAME).then(c => c.put(req, clone)).catch(() => {});
+          return res;
+        })
+        .catch(() => caches.match(req))
+    );
+    return;
+  }
+
+  event.respondWith(caches.match(req).then(res => res || fetch(req)));
 });
