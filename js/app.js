@@ -5,7 +5,7 @@
  * ==============================================================================
  */
 
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxJGU8YPqreBWTFWKFr4l0p_BGrodkH_DIWX4Wooc3CIsjVbm7GNhV-g5bcwgPVEhas/exec";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwE2PH0pX90TAq5SDEG-e2qJtjPHeekQIUz9oBkh3DkuP0-A4sHv-XgmpFaDaXY5vUV/exec";
 const PLAYER_CACHE_VERSION = 'v4.2_10col';
 
 const KNOWN_SECTIONS = new Map([
