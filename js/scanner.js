@@ -21,7 +21,7 @@ let lastSentData = null;
 let lastSentTime = 0;
 const cooldownPeriod = 3000;
 
-const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxJGU8YPqreBWTFWKFr4l0p_BGrodkH_DIWX4Wooc3CIsjVbm7GNhV-g5bcwgPVEhas/exec";
+const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwE2PH0pX90TAq5SDEG-e2qJtjPHeekQIUz9oBkh3DkuP0-A4sHv-XgmpFaDaXY5vUV/exec";
 function getAppScriptUrl() {
     const savedUrl = localStorage.getItem('mb_setting_script');
     return savedUrl && savedUrl.trim() !== '' ? savedUrl : DEFAULT_SCRIPT_URL;
