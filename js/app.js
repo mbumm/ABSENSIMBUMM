@@ -1,12 +1,12 @@
 /**
  * ==============================================================================
  * MARCH FOR VICTORY - CORE DASHBOARD APPLICATION LOGIC
- * File : js/app.js (v4.2 - 10-Column Schema + Scoped Display + Cache Guard)
+ * File : js/app.js (v4.4 - 10-Column QR + Live Report Section Guard + Safe QR Click)
  * ==============================================================================
  */
 
 const DEFAULT_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbxJGU8YPqreBWTFWKFr4l0p_BGrodkH_DIWX4Wooc3CIsjVbm7GNhV-g5bcwgPVEhas/exec";
-const PLAYER_CACHE_VERSION = 'v4.2_10col';
+const PLAYER_CACHE_VERSION = 'v4.4_10col';
 
 const KNOWN_SECTIONS = new Map([
     ['field commander', 'Field Commander'],
@@ -78,7 +78,6 @@ function getPlayerFields(p) {
     let programStudi = pickField(p, ['ProgramStudi', 'PROGRAM STUDI', 'program_studi']);
     let noHandphone = pickField(p, ['NoHandphone', 'NO. HANDPHONE', 'NO HP', 'no_handphone']);
 
-    // Auto-recovery jika data lama 5 kolom masih tersimpan tergeser
     if (!namaPanggilan && section && !isSectionLabel(section) && isSectionLabel(nim) && isDigitsOnly(email)) {
         namaPanggilan = section;
         section = nim;
@@ -100,7 +99,6 @@ function getPlayerFields(p) {
     };
 }
 
-// Payload QR tetap ringkas (tidak mengekspos email/no HP/kampus)
 function buildQRPayload(p) {
     const f = getPlayerFields(p);
     return {
@@ -115,7 +113,7 @@ function buildQRPayload(p) {
         ProgramStudi: f.ProgramStudi,
         NoHandphone: f.NoHandphone
     };
-}s
+}
 
 function resetStalePlayerCacheOnce() {
     if (localStorage.getItem('mb_players_schema_ver') !== PLAYER_CACHE_VERSION) {
@@ -205,6 +203,7 @@ async function syncPlayersFromCloud(showAlert = false) {
             saveStoredPlayers(result.data);
             loadPlayersTable();
             loadQRTable();
+            if (reportCache.data.length) renderReportTable();
             if (showAlert) showToast("Data player direfresh dari Cloud!", "success");
         }
     } catch (e) {
@@ -334,7 +333,6 @@ function handleExcelUpload() {
     reader.readAsArrayBuffer(file);
 }
 
-// Tabel Master Player tetap 6 kolom ringkas sesuai dashboard
 function loadPlayersTable() {
     const tbody = document.getElementById('playerTableBody');
     if (!tbody) return;
@@ -364,25 +362,41 @@ function loadPlayersTable() {
             <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td>
             <td class="p-3 font-mono text-xs whitespace-nowrap">${escapeHtml(p.NIM || '-')}</td>
             <td class="p-3 text-xs text-slate-500 whitespace-nowrap">${escapeHtml(p.Email || '-')}</td>
-            <td class="p-3 text-center whitespace-nowrap"><button data-delete-id="${escapeHtml(p.Id)}" class="btn-delete-player bg-red-500 text-white px-2.5 py-1 rounded-lg text-xs hover:bg-red-600 font-bold shadow-sm">🗑️ Hapus</button></td>
+            <td class="p-3 text-center whitespace-nowrap"><button type="button" data-delete-id="${escapeHtml(p.Id)}" class="btn-delete-player bg-red-500 text-white px-2.5 py-1 rounded-lg text-xs hover:bg-red-600 font-bold shadow-sm cursor-pointer">🗑️ Hapus</button></td>
         `;
         tbody.appendChild(tr);
     });
 }
 
+// Capture-phase delegation agar tombol Download QR & Hapus tetap merespons
 document.addEventListener('click', function (e) {
     const delBtn = e.target.closest('.btn-delete-player');
-    if (delBtn) deletePlayer(delBtn.dataset.deleteId);
+    if (delBtn) {
+        e.preventDefault();
+        deletePlayer(delBtn.dataset.deleteId);
+        return;
+    }
 
-    const qrBtn = e.target.closest('.btn-download-qr');
-    if (qrBtn && qrBtn.dataset.player) {
+    const qrBtn = e.target.closest('.btn-download-qr, [data-action="download-qr"]');
+    if (qrBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rawAttr = qrBtn.getAttribute('data-player') || qrBtn.dataset.player || '';
+        if (!rawAttr) {
+            showToast("Data QR kosong pada tombol.", "error");
+            return;
+        }
         try {
-            previewAndDownloadQR(JSON.parse(decodeURIComponent(qrBtn.dataset.player)));
+            previewAndDownloadQR(JSON.parse(decodeURIComponent(rawAttr)));
         } catch (err) {
-            showToast("Gagal membuka data QR.", "error");
+            try {
+                previewAndDownloadQR(JSON.parse(rawAttr));
+            } catch (err2) {
+                showToast("Format data QR tidak valid.", "error");
+            }
         }
     }
-});
+}, true);
 
 function deletePlayer(id) {
     if (!confirm(`Yakin ingin menghapus player ${id}?`)) return;
@@ -425,15 +439,37 @@ function generateQRCodeWithLogo(playerData, callback) {
     tempDiv.style.display = 'none';
     document.body.appendChild(tempDiv);
 
+    const tryBuildQR = (level) => {
+        tempDiv.innerHTML = '';
+        new QRCode(tempDiv, {
+            text: jsonString,
+            width: 400,
+            height: 400,
+            colorDark: "#800000",
+            colorLight: "#ffffff",
+            correctLevel: level
+        });
+    };
+
     try {
-        new QRCode(tempDiv, { text: jsonString, width: 400, height: 400, colorDark: "#800000", colorLight: "#ffffff", correctLevel: QRCode.CorrectLevel.H });
+        tryBuildQR(QRCode.CorrectLevel.H);
     } catch (err) {
-        document.body.removeChild(tempDiv);
-        return callback(null);
+        try {
+            tryBuildQR(QRCode.CorrectLevel.M);
+        } catch (err2) {
+            document.body.removeChild(tempDiv);
+            return callback(null);
+        }
     }
 
     setTimeout(() => {
-        const qrCanvas = tempDiv.querySelector('canvas');
+        let qrCanvas = tempDiv.querySelector('canvas');
+        if (!qrCanvas) {
+            try {
+                tryBuildQR(QRCode.CorrectLevel.M);
+                qrCanvas = tempDiv.querySelector('canvas');
+            } catch (e) {}
+        }
         if (!qrCanvas) { document.body.removeChild(tempDiv); return callback(null); }
 
         const padding = 40;
@@ -447,7 +483,6 @@ function generateQRCodeWithLogo(playerData, callback) {
 
         const done = (url) => { if (tempDiv.parentNode) document.body.removeChild(tempDiv); callback(url); };
         const logoImg = new Image();
-        logoImg.crossOrigin = "anonymous";
         logoImg.src = "1.png";
         logoImg.onload = () => {
             const maxSize = qrCanvas.width / 4;
@@ -458,9 +493,13 @@ function generateQRCodeWithLogo(playerData, callback) {
             try {
                 ctx.drawImage(logoImg, padding + (qrCanvas.width - w) / 2, padding + (qrCanvas.height - h) / 2, w, h);
                 done(finalCanvas.toDataURL("image/png"));
-            } catch (e) { done(finalCanvas.toDataURL("image/png")); }
+            } catch (e) {
+                done(finalCanvas.toDataURL("image/png"));
+            }
         };
-        logoImg.onerror = () => done(finalCanvas.toDataURL("image/png"));
+        logoImg.onerror = () => {
+            try { done(finalCanvas.toDataURL("image/png")); } catch (e) { done(null); }
+        };
     }, 250);
 }
 
@@ -491,7 +530,7 @@ function loadQRTable() {
             <td class="p-3 font-mono font-bold whitespace-nowrap">${escapeHtml(p.Id)}</td>
             <td class="p-3 whitespace-nowrap">${escapeHtml(p.Nama)}</td>
             <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td>
-            <td class="p-3 text-center whitespace-nowrap"><button data-player="${encoded}" class="btn-download-qr btn-maroon px-3 py-1.5 rounded-lg text-xs font-bold">📥 Download QR</button></td>
+            <td class="p-3 text-center whitespace-nowrap"><button type="button" data-action="download-qr" data-player="${encoded}" class="btn-download-qr btn-maroon px-3 py-1.5 rounded-lg text-xs font-bold cursor-pointer">📥 Download QR</button></td>
         `;
         tbody.appendChild(tr);
     });
@@ -508,15 +547,11 @@ function triggerDirectDownload(dataUrl, filename) {
 
 function previewAndDownloadQR(player) {
     const p = getPlayerFields(player);
-    if (!p.Id && !p.Nama) {
-        return showToast("Data player untuk QR tidak valid.", "error");
-    }
+    if (!p.Id && !p.Nama) return showToast("Data player untuk QR tidak valid.", "error");
     showToast(`Membuat QR untuk ${p.Nama || p.Id}...`, "success");
 
-    generateQRCodeWithLogo(p, function (dataUrl) {
-        if (!dataUrl) {
-            return showToast("Gagal membuat gambar QR. Cek library QRCode.", "error");
-        }
+    generateQRCodeWithLogo(p, dataUrl => {
+        if (!dataUrl) return showToast("Gagal membuat QR.", "error");
         const filename = `QR_${(p.Id || 'member').replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
         const win = window.open("", "_blank");
         if (!win) {
@@ -605,7 +640,7 @@ function renderSchedules() {
         const isActive = Boolean(s.isActive);
         const bgCard = isActive ? 'bg-white border-emerald-300 shadow-md ring-1 ring-emerald-500' : 'bg-slate-50 border-slate-200 opacity-70';
         const badge = isActive ? '<span class="bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded text-[10px] font-bold">AKTIF</span>' : '<span class="bg-slate-200 text-slate-600 px-2 py-0.5 rounded text-[10px] font-bold">NONAKTIF</span>';
-        return `<div class="p-3 sm:p-4 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${bgCard}"><div><div class="flex items-center gap-2 mb-1"><h4 class="text-sm font-bold text-[#800000]">${escapeHtml(s.eventTitle)}</h4>${badge}</div><p class="text-[11px] text-slate-600 font-semibold font-mono">📅 ${escapeHtml(s.date)} | ⏰ ${escapeHtml(s.openTime)} - ${escapeHtml(s.closeTime)}</p></div><div class="flex items-center gap-2 w-full sm:w-auto"><button onclick="toggleSchedule('${escapeHtml(s.id)}')" class="flex-1 sm:flex-none px-3 py-1.5 rounded-xl text-xs font-bold ${isActive ? 'bg-slate-200 text-slate-700' : 'bg-emerald-500 text-white'}">${isActive ? 'Matikan' : 'Nyalakan'}</button><button onclick="deleteSchedule('${escapeHtml(s.id)}')" class="flex-1 sm:flex-none px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 text-red-600 border border-red-200">🗑️</button></div></div>`;
+        return `<div class="p-3 sm:p-4 rounded-2xl border flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 ${bgCard}"><div><div class="flex items-center gap-2 mb-1"><h4 class="text-sm font-bold text-[#800000]">${escapeHtml(s.eventTitle)}</h4>${badge}</div><p class="text-[11px] text-slate-600 font-semibold font-mono">📅 ${escapeHtml(s.date)} | ⏰ ${escapeHtml(s.openTime)} - ${escapeHtml(s.closeTime)}</p></div><div class="flex items-center gap-2 w-full sm:w-auto"><button type="button" onclick="toggleSchedule('${escapeHtml(s.id)}')" class="flex-1 sm:flex-none px-3 py-1.5 rounded-xl text-xs font-bold ${isActive ? 'bg-slate-200 text-slate-700' : 'bg-emerald-500 text-white'}">${isActive ? 'Matikan' : 'Nyalakan'}</button><button type="button" onclick="deleteSchedule('${escapeHtml(s.id)}')" class="flex-1 sm:flex-none px-3 py-1.5 rounded-xl text-xs font-bold bg-red-50 text-red-600 border border-red-200">🗑️</button></div></div>`;
     }).join('');
 }
 
@@ -685,6 +720,14 @@ function updateDashboardStatusBanner() {
 let reportCache = { date: '', data: [] };
 let attendanceChart = null;
 
+function resolveReportSection(record, playerMap) {
+    const player = playerMap.get(String(record.Id || '').trim().toLowerCase());
+    const normalizedRaw = normalizeSectionName(record.Section);
+    if (isSectionLabel(normalizedRaw)) return normalizedRaw;
+    if (player && isSectionLabel(player.Section)) return normalizeSectionName(player.Section);
+    return normalizedRaw || (player && player.Section) || '-';
+}
+
 async function loadReportData(forceRefresh = false) {
     const dateVal = document.getElementById('reportDate')?.value || getLocalDateString();
     const tbody = document.getElementById('reportTableBody');
@@ -706,20 +749,6 @@ async function loadReportData(forceRefresh = false) {
     renderReportTable();
 }
 
-function resolveReportSection(record, playerMap) {
-    const player = playerMap.get(String(record.Id || '').trim().toLowerCase());
-    const rawSec = String(record.Section || '').trim();
-    const normalizedRaw = normalizeSectionName(rawSec);
-
-    if (isSectionLabel(normalizedRaw)) {
-        return normalizedRaw;
-    }
-    if (player && isSectionLabel(player.Section)) {
-        return normalizeSectionName(player.Section);
-    }
-    return normalizedRaw || (player && player.Section) || '-';
-}
-
 function renderReportTable() {
     const dateVal = document.getElementById('reportDate')?.value || getLocalDateString();
     const tbody = document.getElementById('reportTableBody');
@@ -728,11 +757,14 @@ function renderReportTable() {
     const sectionVal = normalizeSectionName(document.getElementById('filterSection')?.value || '');
     const statusVal = document.getElementById('filterStatus')?.value || '';
 
-    const list = reportCache.data.filter(r =>
-        (!searchVal || String(r.Id || '').toLowerCase().includes(searchVal) || String(r.Nama || '').toLowerCase().includes(searchVal)) &&
-        (!sectionVal || normalizeSectionName(r.Section) === sectionVal) &&
-        (!statusVal || r.Status === statusVal)
-    );
+    const playerMap = new Map(getStoredPlayers().map(p => [String(p.Id || '').trim().toLowerCase(), p]));
+
+    const list = reportCache.data.filter(r => {
+        const sec = resolveReportSection(r, playerMap);
+        return (!searchVal || String(r.Id || '').toLowerCase().includes(searchVal) || String(r.Nama || '').toLowerCase().includes(searchVal)) &&
+            (!sectionVal || sec === sectionVal) &&
+            (!statusVal || r.Status === statusVal);
+    });
 
     updateChart(list);
     tbody.innerHTML = '';
@@ -741,27 +773,23 @@ function renderReportTable() {
         return;
     }
 
-    const playerMap = new Map(
-    getStoredPlayers().map(p => [String(p.Id || '').trim().toLowerCase(), p])
-);
-
-list.forEach(r => {
-    const sec = resolveReportSection(r, playerMap);
-    const tr = document.createElement('tr');
-    tr.className = "border-b hover:bg-slate-50";
-    tr.innerHTML = `
-        <td class="p-3 font-mono whitespace-nowrap">${escapeHtml(r.Time)}</td>
-        <td class="p-3 font-mono text-[#800000] font-bold whitespace-nowrap">${escapeHtml(r.Id)}</td>
-        <td class="p-3 font-semibold whitespace-nowrap">${escapeHtml(r.Nama)}</td>
-        <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-bold border ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td>
-        <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs shadow-sm ${getStatusBadgeClass(r.Status)}">${escapeHtml(r.Status)}</span></td>
-        <td class="p-3 text-center flex items-center justify-center gap-2 whitespace-nowrap">
-            <select onchange="updateStatus('${escapeHtml(dateVal)}', '${escapeHtml(r.Id)}', this.value)" class="border border-slate-300 rounded-lg text-xs p-1.5 bg-white"><option value="">Ubah...</option><option value="Hadir">Hadir</option><option value="Terlambat">Terlambat</option><option value="Izin">Izin</option><option value="Sakit">Sakit</option><option value="Alpa">Alpa</option></select>
-            <button onclick="deleteDailyRecord('${escapeHtml(dateVal)}', '${escapeHtml(r.Id)}')" class="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-red-200">✕ Hapus</button>
-        </td>
-    `;
-    tbody.appendChild(tr);
-});
+    list.forEach(r => {
+        const sec = resolveReportSection(r, playerMap);
+        const tr = document.createElement('tr');
+        tr.className = "border-b hover:bg-slate-50";
+        tr.innerHTML = `
+            <td class="p-3 font-mono whitespace-nowrap">${escapeHtml(r.Time)}</td>
+            <td class="p-3 font-mono text-[#800000] font-bold whitespace-nowrap">${escapeHtml(r.Id)}</td>
+            <td class="p-3 font-semibold whitespace-nowrap">${escapeHtml(r.Nama)}</td>
+            <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-bold border ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td>
+            <td class="p-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs shadow-sm ${getStatusBadgeClass(r.Status)}">${escapeHtml(r.Status)}</span></td>
+            <td class="p-3 text-center flex items-center justify-center gap-2 whitespace-nowrap">
+                <select onchange="updateStatus('${escapeHtml(dateVal)}', '${escapeHtml(r.Id)}', this.value)" class="border border-slate-300 rounded-lg text-xs p-1.5 bg-white"><option value="">Ubah...</option><option value="Hadir">Hadir</option><option value="Terlambat">Terlambat</option><option value="Izin">Izin</option><option value="Sakit">Sakit</option><option value="Alpa">Alpa</option></select>
+                <button type="button" onclick="deleteDailyRecord('${escapeHtml(dateVal)}', '${escapeHtml(r.Id)}')" class="bg-red-50 hover:bg-red-100 text-red-600 px-2.5 py-1.5 rounded-lg text-xs font-bold border border-red-200">✕ Hapus</button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
 }
 
 async function updateStatus(dateStr, playerId, newStatus) {
@@ -822,7 +850,7 @@ function checkUnattendedPlayers() {
     }
     const rows = unattended.map(p => {
         const sec = normalizeSectionName(p.Section) || '-';
-        return `<tr class="hover:bg-slate-50"><td class="p-3 font-mono font-bold">${escapeHtml(p.Id)}</td><td class="p-3">${escapeHtml(p.Nama)}</td><td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td><td class="p-3 text-center"><div class="flex items-center justify-center gap-1" id="btn-group-${escapeHtml(p.Id)}"><button onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Hadir',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-emerald-600 text-white font-black text-xs">H</button><button onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Terlambat',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-amber-500 text-white font-black text-xs">T</button><button onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Izin',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-orange-500 text-white font-black text-xs">I</button><button onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Sakit',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-slate-500 text-white font-black text-xs">S</button><button onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Alpa',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-red-600 text-white font-black text-xs">A</button></div></td></tr>`;
+        return `<tr class="hover:bg-slate-50"><td class="p-3 font-mono font-bold">${escapeHtml(p.Id)}</td><td class="p-3">${escapeHtml(p.Nama)}</td><td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold border ${getSectionBadgeClass(sec)}">${escapeHtml(sec)}</span></td><td class="p-3 text-center"><div class="flex items-center justify-center gap-1" id="btn-group-${escapeHtml(p.Id)}"><button type="button" onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Hadir',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-emerald-600 text-white font-black text-xs">H</button><button type="button" onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Terlambat',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-amber-500 text-white font-black text-xs">T</button><button type="button" onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Izin',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-orange-500 text-white font-black text-xs">I</button><button type="button" onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Sakit',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-slate-500 text-white font-black text-xs">S</button><button type="button" onclick="markUnattendedStatus('${escapeHtml(p.Id)}','Alpa',document.getElementById('btn-group-${escapeHtml(p.Id)}'))" class="w-7 h-7 rounded-lg bg-red-600 text-white font-black text-xs">A</button></div></td></tr>`;
     }).join('');
     content.innerHTML = `<div class="overflow-x-auto border rounded-2xl"><table class="w-full text-left text-xs min-w-[420px]"><thead class="bg-slate-50 border-b"><tr><th class="p-3">ID</th><th class="p-3">Nama</th><th class="p-3">Section</th><th class="p-3 text-center">Aksi</th></tr></thead><tbody class="divide-y">${rows}</tbody></table></div>`;
 }
@@ -855,10 +883,11 @@ function exportToPDF() {
     if (!dateVal || !reportCache.data.length) return showToast("Tidak ada data untuk diekspor!", "error");
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF();
+    const playerMap = new Map(getStoredPlayers().map(p => [String(p.Id || '').trim().toLowerCase(), p]));
     doc.setFontSize(14); doc.setTextColor(128, 0, 0); doc.text("Laporan Absensi Marching Band UMM", 14, 15);
     doc.autoTable({
         head: [["Waktu Scan", "ID", "Nama", "Section", "Status"]],
-        body: reportCache.data.map(r => [r.Time, r.Id, r.Nama, normalizeSectionName(r.Section) || '-', r.Status]),
+        body: reportCache.data.map(r => [r.Time, r.Id, r.Nama, resolveReportSection(r, playerMap), r.Status]),
         startY: 24, theme: 'grid', headStyles: { fillColor: [128, 0, 0] }
     });
     doc.save(`Absensi_MBUMM_${dateVal}.pdf`);
