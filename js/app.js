@@ -194,6 +194,46 @@ function getStatusBadgeClass(status) {
     }
 }
 
+function normalizeSectionName(section) {
+    const raw = String(section || '').trim().toLowerCase();
+    if (raw === 'field commander') return 'Field Commander';
+    if (raw === 'brass') return 'Brass';
+    if (raw === 'battery') return 'Battery';
+    if (raw === 'pit percussion') return 'Pit Percussion';
+    if (raw === 'color guard') return 'Color Guard';
+    return String(section || '-').trim();
+}
+
+function getPlayerFields(p) {
+    const hasNewShift =
+        p &&
+        (String(p.Section || '').trim() === '' ||
+            ['field commander', 'brass', 'battery', 'pit percussion', 'color guard'].includes(
+                String(p.NIM || '').trim().toLowerCase()
+            )) &&
+        /^\d+$/.test(String(p.Email || '').trim());
+
+    if (hasNewShift) {
+        return {
+            Id: String(p.Id || '').trim(),
+            Nama: String(p.Nama || '').trim(),
+            NamaPanggilan: String(p.Section || '').trim(),
+            Section: normalizeSectionName(p.NIM),
+            NIM: String(p.Email || '').trim(),
+            Email: String(p.NIM_Email || p.EmailActual || '-').trim()
+        };
+    }
+
+    return {
+        Id: String(p.Id || '').trim(),
+        Nama: String(p.Nama || '').trim(),
+        NamaPanggilan: String(p.NamaPanggilan || p['NAMA PANGGILAN'] || '').trim(),
+        Section: normalizeSectionName(p.Section),
+        NIM: String(p.NIM || '').trim(),
+        Email: String(p.Email || '-').trim()
+    };
+} 
+
 // ==========================================
 // 3. QR GENERATOR & EXPORT PDF LIST
 // ==========================================
@@ -241,10 +281,55 @@ function previewAndDownloadQR(player) {
 }
 
 async function downloadAllQRZip() {
-    const players = getStoredPlayers(); if(players.length === 0) return showToast("Tidak ada data player.", "error");
-    showToast("Memproses ZIP...", "success"); const zip = new JSZip(); const folder = zip.folder("qr_codes");
-    for(let p of players) { await new Promise(resolve => { generateQRCodeWithLogo(p, dataUrl => { if(dataUrl) folder.file(`qr_${p.Id}.png`, dataUrl.replace(/^data:image\/png;base64,/, ""), {base64: true}); resolve(); }); }); }
-    zip.generateAsync({type:"blob"}).then(blob => { saveAs(blob, "QR_Codes_MBUMM.zip"); showToast("Berhasil diunduh!", "success"); });
+    const players = getStoredPlayers();
+    if (players.length === 0) return showToast("Tidak ada data player.", "error");
+
+    if (typeof JSZip === 'undefined' || typeof saveAs === 'undefined') {
+        return showToast("Library ZIP belum termuat. Refresh halaman.", "error");
+    }
+
+    showToast(`Menyiapkan ZIP (${players.length} QR)...`, "info");
+    const zip = new JSZip();
+    const folder = zip.folder("qr_codes");
+    let addedCount = 0;
+
+    for (const rawPlayer of players) {
+        const p = getPlayerFields(rawPlayer);
+        await new Promise(resolve => {
+            let done = false;
+            const timer = setTimeout(() => {
+                if (!done) { done = true; resolve(); }
+            }, 2500);
+
+            try {
+                generateQRCodeWithLogo(rawPlayer, dataUrl => {
+                    if (done) return;
+                    done = true;
+                    clearTimeout(timer);
+                    if (dataUrl && dataUrl.startsWith("data:image/png;base64,")) {
+                        folder.file(`qr_${p.Id}.png`, dataUrl.split(",")[1], { base64: true });
+                        addedCount++;
+                    }
+                    resolve();
+                });
+            } catch (err) {
+                if (!done) { done = true; clearTimeout(timer); resolve(); }
+            }
+        });
+    }
+
+    if (addedCount === 0) {
+        return showToast("Gagal membuat gambar QR untuk ZIP (cek console/CORS).", "error");
+    }
+
+    try {
+        const blob = await zip.generateAsync({ type: "blob" });
+        saveAs(blob, "QR_Codes_MBUMM.zip");
+        showToast(`Berhasil mengunduh ${addedCount} QR dalam ZIP!`, "success");
+    } catch (err) {
+        console.error("ZIP Error:", err);
+        showToast("Gagal mengunduh file ZIP.", "error");
+    }
 }
 
 function copyPortalLink() {
